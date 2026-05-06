@@ -65,7 +65,27 @@ pub fn hit_test(
         .filter(|layer| layer.order.allow_interaction())
         .flat_map(|&layer_id| widgets.get_layer(layer_id))
         .filter(|&w| {
-            if w.interact_rect.is_negative() || w.interact_rect.any_nan() {
+            // Local patch (rumble): also filter NaN out of `rect`, not
+            // just `interact_rect`. egui's WidgetRect derives PartialEq
+            // over every field; NaN ≠ NaN, so a widget whose `rect`
+            // has NaN survives the upstream filter (which only checks
+            // `interact_rect`) and then trips `position(...).unwrap()`
+            // at the bottom of `hit_test_on_close`. See
+            // https://github.com/emilk/egui/issues/7870 (open) and the
+            // earlier fix for `interact_rect` in PR 7296.
+            if w.interact_rect.is_negative()
+                || w.interact_rect.any_nan()
+                || w.rect.any_nan()
+            {
+                if w.rect.any_nan() && !w.interact_rect.any_nan() {
+                    log::warn!(
+                        "egui hit_test: dropping widget {:?} (layer {:?}, sense {:?}) with NaN `rect` field {:?}",
+                        w.id,
+                        w.layer_id,
+                        w.sense,
+                        w.rect
+                    );
+                }
                 return false;
             }
 
@@ -91,7 +111,10 @@ pub fn hit_test(
         }
     }
 
-    close.retain(|rect| !rect.interact_rect.any_nan()); // Protect against bad input and transforms
+    // Local patch (rumble): also drop widgets whose `rect` field has
+    // NaN here — the transform at line 88-91 above can introduce NaN,
+    // and the upstream `retain` only checks `interact_rect`.
+    close.retain(|rect| !rect.interact_rect.any_nan() && !rect.rect.any_nan());
 
     // When using layer transforms it is common to stack layers close to each other.
     // For instance, you may have a resize-separator on a panel, with two
